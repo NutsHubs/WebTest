@@ -15,9 +15,12 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
+from aftn_national.views import confirmation_msg_events, confirmation_msg_status
 
 
 urlpatterns = [
+    path('confirmation-msg/status/', confirmation_msg_status, name='confirmation-msg-status'),
+    path('confirmation-msg/events/', confirmation_msg_events, name='confirmation-msg-events'),
     path('', include('aftn_national.urls')),
     path('admin/', admin.site.urls),
     path('aftn/', include('aftn_national.urls')),

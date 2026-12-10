@@ -1,0 +1,129 @@
+#header.site-header {
+    flex-direction: row;
+    gap: 12px;
+    overflow: visible;
+}
+
+.confirmation-msg {
+    position: relative;
+    flex: none;
+    margin-inline-start: auto;
+}
+
+.confirmation-msg__button {
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+}
+
+.confirmation-msg__button[aria-disabled="true"] {
+    cursor: default;
+}
+
+.confirmation-msg__face {
+    box-sizing: border-box;
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border: 1px solid #b7d0dc;
+    border-radius: 50%;
+    background: linear-gradient(155deg, #5b879b 2%, #3b6e84 52%, #2c566a 100%);
+    color: #e5eff4;
+    box-shadow: inset 0 1px 1px #ffffff38, 0 1px 0 #244d60, 0 2px 4px #173c4d70;
+    transition: box-shadow 140ms ease, transform 140ms ease;
+}
+
+.confirmation-msg:is([data-state="starting"], [data-state="stopping"]) .confirmation-msg__face {
+    border-color: #ffd84d;
+    background: linear-gradient(155deg, #fff1a4 2%, #ffd84d 52%, #e8ad1b 100%);
+    color: #173c4d;
+    box-shadow: inset 0 1px 1px #ffffff80, 0 1px 0 #90660c, 0 2px 4px #173c4d80;
+}
+
+.confirmation-msg[data-state="running"] .confirmation-msg__face {
+    border-color: #9ddd9c;
+    background: linear-gradient(155deg, #c8f4bc 2%, #85d88a 52%, #48aa60 100%);
+    color: #123b20;
+    box-shadow: inset 0 1px 1px #ffffff80, 0 1px 0 #24693a, 0 2px 4px #173c4d80;
+}
+
+.confirmation-msg[data-state="error"] .confirmation-msg__face {
+    border-color: #ffaba4;
+    background: linear-gradient(155deg, #ed6860 2%, #bd332d 52%, #8d1a17 100%);
+    color: #fff;
+    box-shadow: inset 0 1px 1px #ffffff60, 0 1px 0 #661513, 0 2px 4px #173c4d80;
+}
+
+.confirmation-msg__face::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: radial-gradient(circle at center, transparent 38%, #142b4066 100%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
+}
+
+.confirmation-msg__button:hover .confirmation-msg__face::before {
+    opacity: 1;
+}
+
+.confirmation-msg__button:active .confirmation-msg__face {
+    transform: translateY(1px);
+    box-shadow: inset 0 1px 3px #142b4055, 0 1px 2px #173c4d50;
+}
+
+.confirmation-msg__button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
+}
+
+.confirmation-msg__face svg {
+    width: 12px;
+    height: 12px;
+}
+
+.confirmation-msg__button[aria-checked="false"] .confirmation-msg__on,
+.confirmation-msg__button[aria-checked="true"] .confirmation-msg__off,
+.confirmation-msg:not([data-state="error"]) .confirmation-msg__error,
+.confirmation-msg[data-state="error"] :is(.confirmation-msg__on, .confirmation-msg__off) {
+    display: none;
+}
+
+.confirmation-msg__tooltip {
+    position: absolute;
+    z-index: 20;
+    inset-block-start: calc(100% + 8px);
+    inset-inline-end: 0;
+    visibility: hidden;
+    padding: 6px 9px;
+    border-radius: 5px;
+    background: #173c4d;
+    color: #fff;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.confirmation-msg:not(.confirmation-msg--tooltip-dismissed):hover .confirmation-msg__tooltip,
+.confirmation-msg:not(.confirmation-msg--tooltip-dismissed) .confirmation-msg__button:focus-visible + .confirmation-msg__tooltip {
+    visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .confirmation-msg__face,
+    .confirmation-msg__face::before {
+        transition: none;
+    }
+}

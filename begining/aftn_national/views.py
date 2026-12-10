@@ -1,13 +1,42 @@
-from django.http import Http404
+from django.http import Http404, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils.translation import gettext as _
 from django.views import generic
 from django.urls import reverse_lazy
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_http_methods
 
 from .models import Correction
 from .forms import CorrectionForm
 
 from backend.main import get_results
+from backend.msgprove.events import status_events
+from backend.msgprove.service import get_state, set_enabled
+from backend.msgprove.status import LockBusy
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def confirmation_msg_status(request):
+    try:
+        if request.method != "POST":
+            return JsonResponse(get_state())
+        enabled = request.POST.get("enabled")
+        if enabled not in ("true", "false"):
+            return JsonResponse({}, status=400)
+        return JsonResponse(set_enabled(enabled == "true"))
+    except LockBusy:
+        return JsonResponse({}, status=409)
+    except (OSError, UnicodeError):
+        return JsonResponse({}, status=503)
+
+
+@require_GET
+def confirmation_msg_events(request):
+    response = StreamingHttpResponse(status_events.stream(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-cache, no-store, no-transform"
+    response["X-Accel-Buffering"] = "no"
+    return response
 
 
 class CorrectionCreateView(generic.CreateView):

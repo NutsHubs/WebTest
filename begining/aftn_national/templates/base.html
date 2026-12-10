@@ -10,6 +10,8 @@
 {% endif %}
 <link rel="stylesheet" href="{% static 'aftn_national/css/stats-header-menu.css' %}?v=3">
 <script defer src="{% static 'aftn_national/js/stats-header-menu.js' %}?v=2"></script>
+<link rel="stylesheet" href="{% static 'aftn_national/css/confirmation-msg.css' %}?v=5">
+<script defer src="{% static 'aftn_national/js/confirmation-msg.js' %}?v=7"></script>
 {% block extrastyle %}{% endblock %}
 {% block extrahead %}{% endblock %}
 {% block responsive %}
@@ -27,7 +29,7 @@
 
     {% if not is_popup %}
     <!-- Header -->
-    <div id="header">
+    <div id="header" class="site-header">
         <div id="branding">
         {% block branding %}{% endblock %}
         </div>
@@ -57,6 +59,22 @@
         {% endif %}
         {% endblock %}
         {% block nav-global %}{% endblock %}
+        <div class="confirmation-msg" data-status-url="{% url 'confirmation-msg-status' %}"
+             data-events-url="{% url 'confirmation-msg-events' %}" data-csrf-token="{{ csrf_token }}">
+            <button class="confirmation-msg__button" type="button" role="switch"
+                    aria-label="Подтверждение" aria-checked="false" aria-disabled="true"
+                    aria-describedby="confirmation-msg-tooltip">
+                <span class="confirmation-msg__face" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <path class="confirmation-msg__on" d="M12 2v10 M18.36 6.64a9 9 0 1 1-12.72 0"/>
+                        <path class="confirmation-msg__off" d="M12 2v4 M18.36 6.64a9 9 0 0 1 2.43 8.22 M5.64 6.64a9 9 0 0 0 11.7 13.62 M2 2l20 20"/>
+                        <path class="confirmation-msg__error" d="M12 4v10 M12 19h.01"/>
+                    </svg>
+                </span>
+            </button>
+            <span class="confirmation-msg__tooltip" id="confirmation-msg-tooltip" role="tooltip">Проверка состояния автоподтверждения</span>
+        </div>
     </div>
     <!-- END Header -->
     {% block breadcrumbs %}
