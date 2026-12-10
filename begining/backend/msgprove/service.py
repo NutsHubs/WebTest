@@ -42,8 +42,25 @@ def set_enabled(enabled):
         return get_state()
 
 
+def python_executable():
+    configured = os.environ.get("MSGPROVE_PYTHON")
+    if configured:
+        return configured
+    if sys.executable and Path(sys.executable).name.lower().startswith("python"):
+        return sys.executable
+
+    # An embedded interpreter can report the application hosting it (for example uWSGI).
+    binary_dir = Path(sys.prefix) / ("Scripts" if os.name == "nt" else "bin")
+    major, minor = sys.version_info[:2]
+    names = ("python.exe",) if os.name == "nt" else (f"python{major}.{minor}", "python3", "python")
+    for name in names:
+        candidate = binary_dir / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise FileNotFoundError(f"Python не найден в {binary_dir}. Укажите путь в MSGPROVE_PYTHON.")
+
+
 def launch():
-    command = [sys.executable, str(Path(__file__).with_name("cks_notices.py")), "auto-ack"]
     detach = (
         {"creationflags": subprocess.CREATE_NO_WINDOW}
         if os.name == "nt"
@@ -54,13 +71,16 @@ def launch():
     except OSError:
         logger.exception("Не удалось открыть журнал автоподтверждения %s", status.ERROR_LOG)
         stderr = None
+    interpreter = None
     try:
+        interpreter = python_executable()
+        command = [interpreter, str(Path(__file__).with_name("cks_notices.py")), "auto-ack"]
         process = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=stderr, **detach,
         )
     except OSError:
-        logger.exception("Не удалось запустить автоподтверждение через %s", sys.executable)
+        logger.exception("Не удалось запустить автоподтверждение через %s", interpreter or "Python")
         status.write_status("blocked")
         return
     finally:
