@@ -8,6 +8,7 @@ import tempfile
 
 
 STATUS_FILE = Path(__file__).resolve().with_name("msgprove.status")
+ERROR_LOG = STATUS_FILE.with_suffix(".log")
 RUN_LOCK = STATUS_FILE.with_suffix(".run.lock")
 CONTROL_LOCK = STATUS_FILE.with_suffix(".control.lock")
 STOP_FILE = STATUS_FILE.with_suffix(".stop")

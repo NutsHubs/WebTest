@@ -1,5 +1,6 @@
 """Start and stop the local auto-ack process from the website."""
 
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,9 @@ from threading import Thread
 from time import monotonic, sleep
 
 from . import status
+
+
+logger = logging.getLogger(__name__)
 
 
 def get_state():
@@ -46,18 +50,29 @@ def launch():
         else {"start_new_session": True}
     )
     try:
+        stderr = status.ERROR_LOG.open("ab")
+    except OSError:
+        logger.exception("Не удалось открыть журнал автоподтверждения %s", status.ERROR_LOG)
+        stderr = None
+    try:
         process = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, **detach,
+            stderr=stderr, **detach,
         )
     except OSError:
+        logger.exception("Не удалось запустить автоподтверждение через %s", sys.executable)
         status.write_status("blocked")
         return
+    finally:
+        if stderr is not None:
+            stderr.close()
 
     deadline = monotonic() + 2
     while monotonic() < deadline:
-        if process.poll() is not None:
+        returncode = process.poll()
+        if returncode is not None:
             if not status.process_active():
+                logger.error("Процесс автоподтверждения завершился при запуске с кодом %s", returncode)
                 status.write_status("blocked")
             return
         if status.process_active():
@@ -67,4 +82,5 @@ def launch():
     # A child still booting must not start after a subsequent Stop request.
     process.kill()
     process.wait()
+    logger.error("Процесс автоподтверждения не захватил блокировку запуска за 2 секунды")
     status.write_status("blocked")
