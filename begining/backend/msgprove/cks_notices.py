@@ -26,26 +26,39 @@ else:
     import status
 
 
+# Заголовок кадра в little-endian: код команды, ID запроса,
+# размеры JSON и дополнительных данных, флаги.
 HEADER = struct.Struct("<HIIIB")
+# Коды авторизации, проверки связи и ответа с ошибкой.
 AUTH = 1
 PING = 2
 PONG = 3
 ERROR = 4
+# Коды поиска, подписки и подтверждения извещений.
 QUERY_RESULT = 0x0065
 NEW_NOTICE = 0x01F6
 QUERY = 0x01F7
 MARK_READ = 0x01F8
 NOTICES_MARKED_READ = 0x01F9
+# Запрос и ответ о роли узла ЦКС.
 GET_NODE_STATE = 0x0325
 NODE_STATE = 0x0326
+# Флаг сжатия JSON и предельный размер данных кадра в байтах.
+# Тот же предел проверяется для заявленного размера после распаковки.
 COMPRESSED = 0x02
 MAX_FRAME = 8 * 1024 * 1024
+# Отпечаток версии gui.exe, для которой известны смещения параметров входа.
 GUI_SHA256 = "e3624ac1914c9aaf7f8e9f5058b54fdfe49622d434bc4cc49cdfe0a5ef34f046"
+# Профиль входа и правила по умолчанию лежат рядом со скриптом.
+# DEFAULT_HOSTS используется, если список узлов не задан явно.
 DEFAULT_PROFILE = Path(__file__).resolve().with_name("cks_login.json")
 DEFAULT_HOSTS = ("192.168.29.11",)
 DEFAULT_RULES = DEFAULT_PROFILE.with_name("msg.json")
+# Общий с веб-сервисом журнал запуска и ошибок автоподтверждения.
 ERROR_LOG = status.ERROR_LOG
+# Формат границ периода запроса к ЦКС с точностью до минуты.
 DATE_FORMAT = "%Y-%m-%d %H:%M"
+# Интервал проверки роли узла и пауза перед переподключением в секундах.
 ROLE_CHECK_INTERVAL = 5
 RECONNECT_DELAY = 3
 
@@ -68,10 +81,12 @@ class NoticeRule:
     time_range: Optional[tuple[time, time]] = None
 
     def matches(self, text, clock):
+        """Проверяет текст и, если у правила есть интервал, время извещения."""
         if self.time_range is not None:
             if clock is None:
                 return False
             start, end = self.time_range
+            # Если начало позже конца, интервал проходит через полночь.
             in_range = start <= clock < end if start < end else clock >= start or clock < end
             if not in_range:
                 return False
@@ -79,6 +94,10 @@ class NoticeRule:
 
 
 def load_time_range(bounds, index):
+    """Проверяет границы from и to и возвращает пару объектов time.
+
+    index — номер правила в файле для сообщения об ошибке.
+    """
     if not isinstance(bounds, dict) or bounds.keys() != {"from", "to"}:
         raise CksError(f"у правила №{index} поле time должно содержать from и to")
     try:
@@ -96,6 +115,7 @@ def load_time_range(bounds, index):
 
 
 def load_rules(path):
+    """Читает JSON по указанному пути и возвращает список правил NoticeRule."""
     try:
         rules = json.loads(path.read_text(encoding="utf-8"))
     except OSError:
@@ -105,6 +125,7 @@ def load_rules(path):
     if not isinstance(rules, list):
         raise CksError("в файле правил ожидается массив")
 
+    # Литеральные шаблоны экранируются, чтобы все правила проверялись через regex.
     loaded_rules = []
     for index, rule in enumerate(rules, 1):
         if not isinstance(rule, dict) or not isinstance(rule.get("pattern"), str):
@@ -124,6 +145,7 @@ def load_rules(path):
 
 
 def log_auto_error(message):
+    """Дописывает сообщение с меткой времени в журнал. При ошибке записи выводит его в stderr."""
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
     line = f"{timestamp} {message}"
     try:
@@ -134,6 +156,7 @@ def log_auto_error(message):
 
 
 def report_auto_status(state):
+    """Записывает состояние автоподтверждения и журналирует ошибку записи."""
     try:
         status.write_status(state)
     except OSError:
@@ -142,21 +165,27 @@ def report_auto_status(state):
 
 class AutoConfirm:
     def __init__(self, rules):
+        """Сохраняет правила и создаёт учёт попыток и ожидаемых ответов."""
         self.rules = rules
+        # Попытки учитываются до остановки процесса, в том числе после переподключения.
+        # В pending по ID запроса хранятся идентификатор извещения и срок ожидания ответа.
         self.attempted = set()
         self.pending = {}
 
     @property
     def deadline(self):
+        """Возвращает ближайший срок ожидания подтверждения по monotonic() или None."""
         first = next(iter(self.pending.values()), None)
         return first[1] if first is not None else None
 
     def handle(self, connection, command, reply_id, data):
+        """Обрабатывает новое извещение, ответ об успешном подтверждении или отказ ЦКС."""
         if command == NEW_NOTICE:
             self.send_if_matched(connection, data)
         elif command == NOTICES_MARKED_READ:
             entries = data.get("entries")
             if isinstance(entries, list):
+                # Успех сверяем по извещению, а ошибку ниже — по ID запроса.
                 confirmed = {identity(entry) for entry in entries if isinstance(entry, dict)}
                 for request, (key, _) in list(self.pending.items()):
                     if key in confirmed:
@@ -166,6 +195,10 @@ class AutoConfirm:
             log_auto_error(f"ЦКС отклонил подтверждение {':'.join(key)}")
 
     def send_if_matched(self, connection, notice):
+        """Отправляет запрос для непрочитанного извещения, подходящего под правила.
+
+        Для каждого идентификатора выполняется максимум одна попытка за запуск.
+        """
         if notice.get("is_read"):
             return
         key, notice_text = identity(notice), notice.get("text")
@@ -173,6 +206,7 @@ class AutoConfirm:
             return
         timestamp = notice.get("dt")
         event_time = None
+        # Для правила с интервалом берём время из поля dt извещения.
         if isinstance(timestamp, str) and timestamp[10:11] in ("T", " "):
             event_time = parse_notice_datetime(timestamp)
         clock = event_time.time() if event_time is not None else None
@@ -190,9 +224,12 @@ class AutoConfirm:
 
     @staticmethod
     def log_unknown(key):
+        """Записывает, что результат подтверждения извещения с идентификатором key неизвестен."""
         log_auto_error(f"Результат подтверждения {':'.join(key)} неизвестен")
 
+    # При разрыве связи часть запросов могла быть обработана без полученного ответа.
     def close_session(self):
+        """Записывает неизвестные результаты и очищает список ожидаемых ответов."""
         for key, _ in self.pending.values():
             self.log_unknown(key)
         self.pending.clear()
@@ -209,11 +246,14 @@ class LoginParameters:
 
     @classmethod
     def from_gui(cls, path):
+        """Извлекает параметры входа из файла gui.exe с поддерживаемым SHA-256."""
         image = path.read_bytes()
         if hashlib.sha256(image).hexdigest() != GUI_SHA256:
             raise CksError(f"неподдерживаемая версия GUI в {path}")
 
+        # Смещения относятся к проверенной сборке. Строки в бинарнике завершаются нулём.
         def literal(offset):
+            """Читает байты от заданного смещения до первого нулевого байта."""
             return image[offset:image.index(b"\0", offset)]
 
         latin = literal(0x2A1668).decode("ascii")
@@ -226,6 +266,10 @@ class LoginParameters:
         )
 
     def save_profile(self, path, *, update=False):
+        """Записывает параметры входа в JSON по указанному пути.
+
+        По умолчанию создаёт новый файл. При update=True заменяет профиль целиком.
+        """
         body = {
             "version": 2,
             "challenge_suffix": self.challenge_suffix.hex(),
@@ -236,6 +280,7 @@ class LoginParameters:
         }
         if self.password is not None:
             body["password"] = self.password
+        # При обновлении заменяем профиль целиком после успешной записи временного файла.
         if update:
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=path.parent, delete=False
@@ -257,9 +302,11 @@ class LoginParameters:
 
     @classmethod
     def from_profile(cls, path):
+        """Загружает параметры входа, пароль и список узлов из профиля версий 1 или 2."""
         try:
             body = json.loads(path.read_text(encoding="utf-8"))
             hosts = DEFAULT_HOSTS
+            # Профиль версии 2 — объект JSON. Старый профиль версии 1 — массив.
             if isinstance(body, dict):
                 if body["version"] != 2:
                     raise ValueError
@@ -294,10 +341,15 @@ class LoginParameters:
             raise CksError("формат локального профиля ЦКС не поддерживается") from None
 
     def authorization(self, nonce, password, password_required):
+        """Формирует поля ответа на одноразовый запрос входа nonce.
+
+        Если ЦКС требует пароль, добавляет поля подтверждения пароля.
+        """
         random_hash = nonce.encode("utf-8")
         result = {
             "hash": hashlib.md5(random_hash + self.challenge_suffix).hexdigest(),
         }
+        # Для узлов с паролем формируем дополнительные поля ответа на запрос входа.
         if password_required:
             normalized = password.translate(self.alphabet).upper().encode("utf-8")
             password_hash = hashlib.md5(
@@ -312,6 +364,7 @@ class LoginParameters:
 
 class CksConnection:
     def __init__(self, sock, timeout):
+        """Оборачивает подключённый сокет и задаёт тайм-аут обмена в секундах."""
         self.sock = sock
         self.timeout = timeout
         self.sequence = 0
@@ -319,8 +372,10 @@ class CksConnection:
         self.check_stop = None
 
     def _send(self, command, data=None, request_id=None):
+        """Отправляет кадр с необязательными JSON-данными и возвращает его ID."""
         if self.check_stop is not None:
             self.check_stop()
+        # Новым запросам назначаем ID. Для ответа на PING используем ID сервера.
         if request_id is None:
             self.sequence += 1
             request_id = self.sequence
@@ -331,7 +386,12 @@ class CksConnection:
         self.sock.sendall(frame + payload)
         return request_id
 
+    # TCP может вернуть только часть кадра. Буфер сохраняется между чтениями.
     def _fill_buffer(self, count, deadline):
+        """Дочитывает буфер до count байт с учётом срока deadline по monotonic().
+
+        При deadline=None ждёт данные без общего тайм-аута.
+        """
         while len(self.buffer) < count:
             if self.check_stop is not None:
                 self.check_stop()
@@ -354,6 +414,10 @@ class CksConnection:
             self.buffer.extend(part)
 
     def _receive(self, deadline):
+        """Читает кадр и возвращает код команды, ID запроса и словарь данных.
+
+        На PING отвечает сам и продолжает читать следующий кадр.
+        """
         while True:
             self._fill_buffer(HEADER.size, deadline)
             command, request_id, json_size, extra_size, flags = HEADER.unpack_from(self.buffer)
@@ -366,6 +430,7 @@ class CksConnection:
             if command == PING:
                 self._send(PONG, request_id=request_id)
                 continue
+            # Первые четыре байта сжатого блока содержат исходный размер в big-endian.
             if flags & COMPRESSED and payload:
                 if len(payload) < 4:
                     raise CksError("повреждён заголовок сжатого пакета ЦКС")
@@ -390,9 +455,11 @@ class CksConnection:
             return command, request_id, data
 
     def _error(self, data):
+        """Создаёт CksError из текста ошибки, полученной от ЦКС."""
         return CksError(data.get("error") or "ЦКС отклонил запрос")
 
     def _auth_reply(self, request_id):
+        """Ждёт ответ на запрос входа и возвращает его данные либо поднимает CksAuthError при отказе."""
         deadline = monotonic() + self.timeout
         while True:
             command, reply_id, data = self._receive(deadline)
@@ -402,6 +469,7 @@ class CksConnection:
                 return data
 
     def login(self, parameters, read_password):
+        """Выполняет вход в ЦКС, вызывая read_password только по запросу узла."""
         request = self._send(AUTH, {
             "pid": os.getpid(),
             "version": 1,
@@ -415,6 +483,7 @@ class CksConnection:
         reply = self._auth_reply(request)
         if reply.get("success") is True:
             return
+        # Если первый ответ содержит одноразовое значение, завершаем вход вторым запросом.
         nonce = reply.get("random_hash")
         if not isinstance(nonce, str) or not nonce:
             raise CksAuthError(str(self._error(reply)))
@@ -427,6 +496,7 @@ class CksConnection:
             raise CksAuthError(str(self._error(reply)))
 
     def is_master(self):
+        """Запрашивает роль и возвращает True, если подключённый узел основной."""
         request = self._send(GET_NODE_STATE)
         deadline = monotonic() + self.timeout
         while True:
@@ -440,6 +510,11 @@ class CksConnection:
                 return is_master
 
     def list_notices(self, start, end, include_read, limit, subscribe=False):
+        """Возвращает список извещений за период от start до end.
+
+        include_read включает обработанные записи, limit задаёт предел числа записей,
+        а subscribe запрашивает подписку на обновления.
+        """
         request = self._send(QUERY, {
             "dt_from": start.strftime(DATE_FORMAT),
             "dt_till": end.strftime(DATE_FORMAT),
@@ -453,6 +528,7 @@ class CksConnection:
             "subscribe": subscribe,
         })
         deadline = monotonic() + self.timeout
+        # Ответ на поиск приходит порциями до признака search_finished.
         notices = []
         while True:
             command, reply_id, data = self._receive(deadline)
@@ -468,6 +544,11 @@ class CksConnection:
                 return notices
 
     def watch_notices(self, on_notice=None, *, check_role=False, auto_confirm=None):
+        """Подписывается на новые извещения и передаёт их обработчику on_notice.
+
+        При auto_confirm передаёт события обработчику автоподтверждения.
+        При check_role отслеживает переход узла в резерв.
+        """
         request = self._send(QUERY, {
             "subscribe": True,
             "short_view": True,
@@ -478,6 +559,8 @@ class CksConnection:
         role_request = None
         awaiting_subscription = auto_confirm is not None
         while True:
+            # На одном сокете ждём события подписки, проверку роли и подтверждения.
+            # Срок ожидания чтения задаёт ближайшая из активных проверок.
             confirm_deadline = auto_confirm.deadline if auto_confirm is not None else None
             deadlines = [deadline for deadline in (next_check, confirm_deadline) if deadline is not None]
             deadline = min(deadlines, default=None)
@@ -491,6 +574,7 @@ class CksConnection:
                 if not check_role or role_request is not None:
                     raise
                 self.sock.settimeout(self.timeout)
+                # Запрашиваем роль по тому же соединению и ждём ответ с отдельным тайм-аутом.
                 role_request = self._send(GET_NODE_STATE)
                 next_check = monotonic() + self.timeout
                 continue
@@ -508,6 +592,7 @@ class CksConnection:
                     role_request = None
                     next_check = monotonic() + ROLE_CHECK_INTERVAL
             if auto_confirm is not None:
+                # Считаем подписку активной после первого ответа на запрос или нового извещения.
                 if awaiting_subscription and (
                     (command == QUERY_RESULT and reply_id == request) or command == NEW_NOTICE
                 ):
@@ -518,11 +603,14 @@ class CksConnection:
                 on_notice(data)
 
     def send_mark_read(self, file_date, file_pos):
+        """Отправляет подтверждение по дате файла и позиции записи, возвращает ID запроса."""
         return self._send(MARK_READ, {
             "entries": [{"file_date": file_date, "file_pos": file_pos}],
         })
 
+    # Ручное подтверждение завершается после ответа с нужным извещением.
     def mark_read(self, file_date, file_pos):
+        """Отправляет подтверждение и ждёт, пока ЦКС сообщит об обработке записи."""
         try:
             request = self.send_mark_read(file_date, file_pos)
         except OSError as exc:
@@ -550,6 +638,12 @@ class CksConnection:
 
 @contextmanager
 def connect_cks(hosts, port, timeout, parameters, read_password, *, check_stop=None):
+    """Открывает соединение с ЦКС и предоставляет пару (адрес узла, соединение).
+
+    При нескольких адресах ищет основной узел. Сокет закрывается при выходе из контекста.
+    """
+    # При нескольких адресах перебираем узлы до подключения к основному.
+    # ExitStack закрывает сокет каждого пропущенного узла и выбранного по выходе.
     select_master = len(hosts) > 1
     skipped = []
     for host in hosts:
@@ -577,6 +671,7 @@ def connect_cks(hosts, port, timeout, parameters, read_password, *, check_stop=N
 
 
 def watch_cks(args, parameters, password):
+    """Выводит новые извещения в консоль и при нескольких узлах повторяет подключение после сбоя."""
     hosts = args.hosts or parameters.hosts
     check_role = len(hosts) > 1
     while True:
@@ -599,6 +694,11 @@ def watch_cks(args, parameters, password):
 
 
 def auto_ack_cks(args, check_stop):
+    """Загружает правила и профиль, затем запускает цикл автоподтверждения.
+
+    Вызывает check_stop для проверки остановки и возвращает 1 при ошибке
+    настройки или отказе авторизации.
+    """
     try:
         auto_confirm = AutoConfirm(load_rules(args.rules))
     except CksError as exc:
@@ -613,7 +713,9 @@ def auto_ack_cks(args, check_stop):
         log_auto_error("Ошибка запуска: не удалось прочитать профиль ЦКС")
         return 1
 
+    # В фоновом режиме пароль берётся из профиля, если ЦКС его запрашивает.
     def profile_password():
+        """Возвращает сохранённый пароль или поднимает CksAuthError, если пароль отсутствует."""
         if parameters.password is None:
             raise CksAuthError("в профиле ЦКС отсутствует пароль оператора")
         return parameters.password
@@ -640,29 +742,39 @@ def auto_ack_cks(args, check_stop):
             # A server-provided error can contain data that should not be logged.
             log_auto_error("Ошибка подключения к ЦКС" if host is None else "Связь с ЦКС потеряна")
             report_auto_status("blocked")
+        # При переподключении очищаем ожидаемые ответы. Список попыток остаётся в памяти.
         finally:
             auto_confirm.close_session()
+        # При следующем подключении сначала пробуем остальные узлы.
         if host is not None:
             hosts = tuple(candidate for candidate in hosts if candidate != host) + (host,)
         sleep(RECONNECT_DELAY)
 
 
 def stop_auto_ack(_signal, _frame):
+    """Преобразует сигнал SIGTERM в KeyboardInterrupt для штатной остановки."""
     raise KeyboardInterrupt
 
 
 def run_auto_ack(args):
+    """Запускает единственный экземпляр автоподтверждения и записывает статусы процесса.
+
+    Возвращает 0 при штатной остановке и 1, если запуск невозможен.
+    """
     started_at = time_ns()
 
     def check_stop():
+        """Прерывает работу, если файл запроса остановки обновлён после начала запуска."""
         try:
             requested_at = status.STOP_FILE.stat().st_mtime_ns
         except FileNotFoundError:
             return
+        # Учитываем только запрос остановки, сделанный с момента запуска процесса.
         if requested_at >= started_at:
             raise KeyboardInterrupt
 
     try:
+        # Удерживаем блокировку на протяжении всей работы автоподтверждения.
         with status.exclusive_lock(status.RUN_LOCK):
             previous = signal.signal(signal.SIGTERM, stop_auto_ack)
             try:
@@ -686,6 +798,7 @@ def run_auto_ack(args):
 
 
 def parse_notice_datetime(value):
+    """Разбирает дату и время извещения в формате ISO 8601 или возвращает None."""
     if not isinstance(value, str):
         return None
     if value.endswith("Z"):
@@ -696,7 +809,13 @@ def parse_notice_datetime(value):
         return None
 
 
+# ЦКС идентифицирует извещение по дате файла журнала и позиции в нём.
 def identity(notice):
+    """Возвращает пару из даты файла журнала и нормализованной позиции записи.
+
+    Если дата файла отсутствует или некорректна, использует дату события.
+    Если идентификатор восстановить нельзя, возвращает None.
+    """
     file_date, file_pos = notice.get("file_date"), notice.get("file_pos")
     if not isinstance(file_pos, str) or not re.fullmatch(r"[0-9a-fA-F]{1,16}", file_pos):
         return None
@@ -714,6 +833,7 @@ def identity(notice):
 
 
 def notice_id(value):
+    """Преобразует аргумент ГГГГ-ММ-ДД:позиция в пару для команды ack."""
     day, separator, position = value.partition(":")
     try:
         day = date.fromisoformat(day).isoformat()
@@ -726,6 +846,7 @@ def notice_id(value):
 
 
 def time_arg(value):
+    """Разбирает аргумент ГГГГ-ММ-ДД ЧЧ:ММ и возвращает datetime в UTC."""
     try:
         return datetime.strptime(value, DATE_FORMAT).replace(tzinfo=timezone.utc)
     except ValueError:
@@ -733,6 +854,7 @@ def time_arg(value):
 
 
 def print_notice(notice):
+    """Выводит в консоль идентификатор, время, состояние и текст извещения."""
     key = identity(notice)
     label = ":".join(key) if key else "недоступен"
     state = "прочитано" if notice.get("is_read") else "новое"
@@ -742,6 +864,7 @@ def print_notice(notice):
 
 
 def read_operator_password():
+    """Запрашивает непустой пароль оператора в интерактивном терминале без отображения ввода."""
     if not sys.stdin.isatty():
         raise CksError("откройте интерактивный терминал для ввода пароля оператора")
     password = getpass.getpass("Пароль оператора ЦКС: ")
@@ -751,6 +874,7 @@ def read_operator_password():
 
 
 def parse_args(argv=None):
+    """Разбирает аргументы консоли, проверяет их и заполняет значения по умолчанию."""
     parser = argparse.ArgumentParser(description="Извещения оператора ЦКС «Монитор» 8.4")
     parser.add_argument("--host", action="append", dest="hosts", metavar="АДРЕС",
                         help="адрес узла ЦКС вместо списка hosts из профиля. Можно указать несколько раз")
@@ -758,6 +882,7 @@ def parse_args(argv=None):
     parser.add_argument("--gui-binary", type=Path, help="путь к gui.exe для команды prepare")
     parser.add_argument("--profile", type=Path, help="путь к JSON-профилю (обычно cks_login.json)")
     parser.add_argument("--timeout", type=float, default=12, help="таймаут в секундах")
+    # Команды подготовки профиля, просмотра и подтверждения извещений.
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="показать список извещений")
     listing.add_argument("--all", action="store_true", help="включить обработанные")
@@ -782,6 +907,7 @@ def parse_args(argv=None):
     if not 1 <= args.port <= 65535 or not 1 <= args.timeout <= 120:
         parser.error("укажите допустимый TCP-порт и таймаут от 1 до 120 секунд")
     if args.command == "list":
+        # По умолчанию list запрашивает сутки, включая текущую минуту UTC.
         this_minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         args.until = args.until or this_minute + timedelta(minutes=1)
         args.since = args.since or args.until - timedelta(days=1)
@@ -791,6 +917,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Выполняет выбранную команду и возвращает код завершения для оболочки."""
     args = parse_args(argv)
     try:
         if args.command == "auto-ack":
@@ -832,6 +959,7 @@ def main(argv=None):
                 print(f"Получено извещений: {len(notices)}")
                 return 0
 
+            # Перед ручным подтверждением заново ищем извещение среди непрочитанных за его дату.
             file_date, file_pos = args.id
             day = datetime.combine(date.fromisoformat(file_date), datetime.min.time(), timezone.utc)
             notices = connection.list_notices(day, day + timedelta(days=1), False, 2000, True)

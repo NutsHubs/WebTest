@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def get_state():
+    """Возвращает словарь для сайта с отображаемым состоянием state и признаком активности active."""
+    # Сопоставляем блокировку живого процесса, запрос остановки и сохранённый статус.
+    # Например, запись running после завершения процесса отображается как error.
     active = status.process_active()
     stop_requested = active and status.STOP_FILE.exists()
     state = status.read_status()
@@ -30,11 +33,18 @@ def get_state():
 
 
 def set_enabled(enabled):
+    """Запускает процесс при enabled=True или запрашивает остановку при False.
+
+    Возвращает текущее состояние для сайта.
+    """
+    # Выполняем веб-запросы запуска и остановки по одному, чтобы они не пересекались.
     with status.exclusive_lock(status.CONTROL_LOCK):
         if status.process_active():
             if not enabled:
+                # Рабочий процесс заметит файл и завершится при очередной проверке.
                 status.STOP_FILE.touch()
         elif enabled:
+            # Перед запуском убираем оставшийся файл запроса остановки.
             status.STOP_FILE.unlink(missing_ok=True)
             launch()
         else:
@@ -43,6 +53,11 @@ def set_enabled(enabled):
 
 
 def python_executable():
+    """Возвращает путь или имя команды Python для запуска фонового процесса.
+
+    Если встроенный интерпретатор сообщает путь к uWSGI, ищет Python в sys.prefix.
+    """
+    # Сначала используем путь из окружения, затем исполняемый файл текущего Python.
     configured = os.environ.get("MSGPROVE_PYTHON")
     if configured:
         return configured
@@ -61,12 +76,16 @@ def python_executable():
 
 
 def launch():
+    """Запускает cks_notices.py auto-ack и проверяет, что процесс захватил блокировку запуска."""
+    # В Windows запускаем без консольного окна, в Linux и других POSIX-системах —
+    # в отдельном сеансе.
     detach = (
         {"creationflags": subprocess.CREATE_NO_WINDOW}
         if os.name == "nt"
         else {"start_new_session": True}
     )
     try:
+        # Пишем stderr дочернего процесса в общий журнал автоподтверждения.
         stderr = status.ERROR_LOG.open("ab")
     except OSError:
         logger.exception("Не удалось открыть журнал автоподтверждения %s", status.ERROR_LOG)
@@ -87,6 +106,8 @@ def launch():
         if stderr is not None:
             stderr.close()
 
+    # Даём процессу до двух секунд на захват блокировки запуска.
+    # Проверяем состояние каждые 20 мс.
     deadline = monotonic() + 2
     while monotonic() < deadline:
         returncode = process.poll()
@@ -96,6 +117,7 @@ def launch():
                 status.write_status("blocked")
             return
         if status.process_active():
+            # Дожидаемся завершения дочернего процесса в фоновом потоке.
             Thread(target=process.wait, daemon=True).start()
             return
         sleep(0.02)
