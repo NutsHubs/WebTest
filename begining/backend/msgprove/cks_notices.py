@@ -345,9 +345,9 @@ class CksConnection:
                 self.sock.settimeout(min(remaining, 1) if self.check_stop else remaining)
             try:
                 part = self.sock.recv(count - len(self.buffer))
-            except TimeoutError:
+            except socket.timeout:
                 if deadline is not None and (not self.check_stop or monotonic() >= deadline):
-                    raise
+                    raise TimeoutError("истекло время ожидания ответа ЦКС") from None
                 continue
             if not part:
                 raise CksError("ЦКС закрыл соединение")
