@@ -18,6 +18,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from time import monotonic, sleep, time_ns
+from typing import Optional
 
 if __package__:
     from . import status
@@ -64,7 +65,7 @@ class ConfirmationTimeout(CksError):
 @dataclass(frozen=True)
 class NoticeRule:
     pattern: re.Pattern[str]
-    time_range: tuple[time, time] | None = None
+    time_range: Optional[tuple[time, time]] = None
 
     def matches(self, text, clock):
         if self.time_range is not None:
@@ -203,7 +204,7 @@ class LoginParameters:
     password_prefix: bytes
     password_suffix: bytes
     alphabet: dict
-    password: str | None = field(default=None, repr=False)
+    password: Optional[str] = field(default=None, repr=False)
     hosts: tuple[str, ...] = DEFAULT_HOSTS
 
     @classmethod
